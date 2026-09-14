@@ -1,0 +1,22 @@
+version: 2
+updates:
+  # 自动跟进 GitHub Actions 大版本（例如 Node 24 迁移、checkout v6 等），
+  # 从根本上避免 "Node.js XX is deprecated" 这类运行时弃用告警。
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(actions)"
+
+  # Python 依赖自动升级（requests）
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps)"

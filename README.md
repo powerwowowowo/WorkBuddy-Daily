@@ -72,6 +72,22 @@ Actions → 左侧选 **🌱 WorkBuddy Daily** → **Run workflow** → 选 `mai
 
 > 需要改时间，编辑 `workbuddy.yml` 里的 `cron`（**注意是 UTC，北京时间 − 8 小时**）。
 
+### 🧰 运行时版本（已修复 Node.js 弃用告警）
+
+工作流统一使用 **Node 24 运行时**的 action 版本，不再出现
+`Node.js 20 is deprecated ... actions/checkout@v4, actions/setup-python@v5` 告警：
+
+| 用途 | 使用版本 | 运行时 |
+| :--- | :--- | :---: |
+| 拉取仓库 | `actions/checkout@v5` | Node 24 |
+| 安装 Python | `actions/setup-python@v6` | Node 24 |
+
+配套优化：
+- 开启 `pip` 依赖缓存（`cache: pip` + `requirements.txt`），安装更快；
+- `env` 里固定 `PYTHON_VERSION` / `TZ=Asia/Shanghai` / `PYTHONUNBUFFERED=1`；
+- 令牌回写步骤加 `git pull --rebase --autostash`，避免手动触发与定时任务撞车导致 `non-fast-forward`；
+- 新增 `.github/dependabot.yml`，**每周一自动检查 Actions 与 pip 更新并提 PR**，从根上避免将来再次踩到 action 运行时弃用。
+
 ### ⚠️ 令牌状态与安全（重要）
 - 脚本每次续期都会**轮换刷新令牌**并写入 `wb_refresh_tokens.json`。
 - 工作流内置安全判断：**仅在「私有仓库」中**把 `wb_refresh_tokens.json` 提交回仓库；**公开仓库会自动跳过**，避免 RT 泄露。
@@ -265,11 +281,13 @@ python workbuddy_daily.py --only 3       # 只跑第 3 个账号
 ```
 WorkBuddy-Daily/
 ├── .github/
+│   ├── dependabot.yml       # 自动跟进 Actions / pip 依赖大版本
 │   └── workflows/
 │       └── workbuddy.yml    # GitHub Actions 定时工作流
 ├── workbuddy_daily.py       # 主脚本（签到/任务/玩法，单文件自包含）
 ├── workbuddy_login.py       # 登录工具（短信验证码换 Token）
 ├── requirements.txt         # 依赖（仅 requests）
+├── .github/dependabot.yml   # 依赖自动更新（见下）
 ├── .gitignore               # 屏蔽凭据/运行数据
 ├── LICENSE                  # MIT 许可证
 └── README.md
