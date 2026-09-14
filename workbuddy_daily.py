@@ -88,6 +88,33 @@ try:
 except Exception:
     pass
 
+def _read_text_safe(path):
+    """读取文本并剥离 BOM / 首尾空白。
+
+    兼容记事本、PowerShell `Set-Content -Encoding UTF8` 等写入的 UTF-8 BOM——
+    BOM 若残留在 token 首部会污染 HTTP 头，触发
+    UnicodeEncodeError: 'latin-1' codec can't encode character '\ufeff'。
+    """
+    with open(path, encoding="utf-8-sig") as f:
+        return f.read().strip().lstrip("\ufeff").strip()
+
+
+def _write_text_safe(path, text):
+    """以无 BOM 的 UTF-8 写入文本（避免下游被 BOM 污染）。"""
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+
+
+def _load_store_safe(path):
+    """容错读取 token store；文件缺失 / 损坏 / 为空时返回 {}。"""
+    if not os.path.exists(path):
+        return {}
+    try:
+        return json.loads(_read_text_safe(path))
+    except Exception:
+        return {}
+
+
 BASE = "https://www.workbuddy.cn"
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) WorkBuddy/5.5.4 Chrome/138.0.7204.251 Electron/37.10.3 Safari/537.36"
 
@@ -212,7 +239,7 @@ def _parse_env_tokens(raw):
     if not raw:
         return items
     for line in raw.replace("@", "\n").splitlines():
-        line = line.strip()
+        line = line.strip().lstrip("\ufeff").strip()
         if not line:
             continue
         parts = line.split(":")
@@ -227,12 +254,8 @@ def _parse_env_tokens(raw):
 
 def _bootstrap_store():
     """自举：json不存在时从环境变量 WORKBUDDY_REFRESH_TOKEN 生成（唯一变量）"""
-    if os.path.exists(REFRESH_STORE):
-        try:
-            if json.load(open(REFRESH_STORE, encoding="utf-8")):
-                return
-        except Exception:
-            pass
+    if _load_store_safe(REFRESH_STORE):
+        return
     store = {}
     for user, at, rt in _parse_env_tokens(os.environ.get("WORKBUDDY_REFRESH_TOKEN", "")):
         if not rt:
@@ -240,11 +263,8 @@ def _bootstrap_store():
         key = user or (jwt_user(at) if at else "acct-%d" % (len(store) + 1))
         store[key] = {"refresh_token": rt, "access_token": at}
     if store:
-        json.dump(store, open(REFRESH_STORE, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+        _write_text_safe(REFRESH_STORE, json.dumps(store, ensure_ascii=False, indent=1))
         print("📝 已自动生成 wb_refresh_tokens.json（%d 个账号）" % len(store))
-
-
-_bootstrap_store()
 
 
 def jwt_user(tok):
@@ -253,6 +273,10 @@ def jwt_user(tok):
         return json.loads(base64.urlsafe_b64decode(pay)).get("preferred_username", "?")
     except Exception:
         return "?"
+
+
+# 自举必须在 jwt_user 定义之后：_bootstrap_store() 内部会调用 jwt_user()
+_bootstrap_store()
 
 
 def refresh_one(rt):
@@ -273,7 +297,7 @@ def refresh_all(verbose=True):
     store = {}
     if os.path.exists(REFRESH_STORE):
         try:
-            store = json.load(open(REFRESH_STORE, encoding="utf-8"))
+            store = _load_store_safe(REFRESH_STORE)
         except Exception:
             store = {}
     updated = {}
@@ -299,7 +323,7 @@ def refresh_all(verbose=True):
             print("   ⚠️ %s 续期失败: %s" % (user, nrt))
         time.sleep(1)
     if updated:
-        json.dump(store, open(REFRESH_STORE, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+        _write_text_safe(REFRESH_STORE, json.dumps(store, ensure_ascii=False, indent=1))
         _rebuild_token_file(store)
     return updated
 
@@ -309,7 +333,7 @@ def _rebuild_token_file(store):
     toks, seen = [], set()
     src = ""
     if os.path.exists(TOKEN_FILE):
-        src = open(TOKEN_FILE, encoding="utf-8").read().strip()
+        src = _read_text_safe(TOKEN_FILE)
     if src:
         for t in src.split("@"):
             t = t.strip()
@@ -328,7 +352,7 @@ def _rebuild_token_file(store):
                 seen.add(u)
                 toks.append(at)
     if toks:
-        open(TOKEN_FILE, "w", encoding="utf-8").write("@".join(toks))
+        _write_text_safe(TOKEN_FILE, "@".join(toks))
 
 
 def auto_refresh():
@@ -337,7 +361,7 @@ def auto_refresh():
     env_rt = os.environ.get("WORKBUDDY_REFRESH_TOKEN", "").strip()
     if env_rt:
         try:
-            store = json.load(open(REFRESH_STORE, encoding="utf-8")) if os.path.exists(REFRESH_STORE) else {}
+            store = _load_store_safe(REFRESH_STORE) if os.path.exists(REFRESH_STORE) else {}
         except Exception:
             store = {}
         existing_rt = {v.get("refresh_token") for v in store.values()}
@@ -351,12 +375,12 @@ def auto_refresh():
                 existing_rt.add(rt)
                 added += 1
         if added:
-            json.dump(store, open(REFRESH_STORE, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+            _write_text_safe(REFRESH_STORE, json.dumps(store, ensure_ascii=False, indent=1))
             print("📝 从 WORKBUDDY_REFRESH_TOKEN 新增 %d 个账号的刷新令牌" % added)
     if not os.path.exists(REFRESH_STORE):
         return
     try:
-        store = json.load(open(REFRESH_STORE, encoding="utf-8"))
+        store = _load_store_safe(REFRESH_STORE)
     except Exception:
         return
     now = time.time()
@@ -397,19 +421,18 @@ def auto_refresh():
             print("   ⚠️ %s 续期失败: %s" % (user, nrt))
         time.sleep(1)
     if updated:
-        json.dump(store, open(REFRESH_STORE, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+        _write_text_safe(REFRESH_STORE, json.dumps(store, ensure_ascii=False, indent=1))
         _rebuild_token_file(store)
 
 
 def load_accounts():
     auto_refresh()  # 依据 RT 变量/json 续期，并同步 token 文件
-    env = ""
-    if os.path.exists(TOKEN_FILE):  # 本地文件优先(续期后最新)
-        env = open(TOKEN_FILE, encoding="utf-8").read().strip()
+    # 本地文件优先(续期后最新)；_read_text_safe 自带存在性判断与 BOM 剥离
+    env = _read_text_safe(TOKEN_FILE) if os.path.exists(TOKEN_FILE) else ""
     if not env and os.path.exists(REFRESH_STORE):
         # 回落到续期池：只设 WORKBUDDY_REFRESH_TOKEN 时也能启动
         try:
-            store = json.load(open(REFRESH_STORE, encoding="utf-8"))
+            store = _load_store_safe(REFRESH_STORE)
             env = "\n".join(v.get("access_token", "") for v in store.values() if v.get("access_token"))
         except Exception:
             pass
