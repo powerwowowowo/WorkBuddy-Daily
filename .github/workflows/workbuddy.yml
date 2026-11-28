@@ -10,10 +10,9 @@ name: 🌱 WorkBuddy Daily
 
 on:
   schedule:
-    # 北京时间 07:00 / 12:00 / 23:30（GitHub cron 用 UTC，北京时间 = UTC+8）
-    - cron: "0 23 * * *"     # 07:00
-    - cron: "0 4 * * *"      # 12:00
-    - cron: "30 15 * * *"    # 23:30
+    # 北京时间 12:05（GitHub cron 用 UTC）。一天只跑一轮：
+    # 之前 07:00/12:00/23:30 三连跑，token 一失效就一天三封失败邮件。
+    - cron: "5 4 * * *"
   workflow_dispatch:          # 支持手动触发（Linux runner 会自动跳过桌面端任务）
 
 permissions:
@@ -56,11 +55,27 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      # token 失效（refreshToken 被本机客户端轮换）属于可自愈问题：
+      # 不再让整个 workflow 失败，避免每天一封 GitHub 失败邮件。
+      # 真实结果仍写进 Step Summary，需要时点开运行记录即可看到。
       - name: Run WorkBuddy
+        id: run_wb
+        continue-on-error: true
         env:
           WORKBUDDY_REFRESH_TOKEN: ${{ secrets.WORKBUDDY_REFRESH_TOKEN }}
           PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}
         run: python workbuddy_daily.py
+
+      - name: 结果摘要
+        if: always()
+        run: |
+          {
+            echo "### WorkBuddy Daily"
+            echo ""
+            echo "- 执行结果：\`${{ steps.run_wb.outcome }}\`"
+            echo "- 提示：refreshToken 被本机客户端轮换后需要更新 Secret WORKBUDDY_REFRESH_TOKEN，"
+            echo "  否则会一直 401。日志见上方 Run WorkBuddy 步骤。"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       # ⚠️ 仅在【私有仓库】中持久化令牌状态；公开仓库会跳过，避免 RT 泄露
       - name: Persist token state (private repo only)
@@ -68,7 +83,7 @@ jobs:
         continue-on-error: true
         run: |
           git config user.name  "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -f wb_refresh_tokens.json 2>/dev/null || true
           if git diff --cached --quiet; then
             echo "令牌状态无变化"
