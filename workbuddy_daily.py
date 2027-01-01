@@ -371,7 +371,8 @@ def _rebuild_token_file(store):
 def auto_refresh():
     """启动前自动续期：距上次刷新超10天(或AT快过期)的账号自动刷新"""
     # 环境变量里的新RT合并进 store（支持随时用变量补充账号）
-    env_rt = os.environ.get("WORKBUDDY_REFRESH_TOKEN", "").strip()
+    env_rt = "\n".join(x for x in (os.environ.get("WORKBUDDY_REFRESH_TOKEN", "").strip(),
+                                    os.environ.get("WORKBUDDY_REFRESH_TOKEN_2", "").strip()) if x)
     if env_rt:
         try:
             store = _load_store_safe(REFRESH_STORE) if os.path.exists(REFRESH_STORE) else {}
