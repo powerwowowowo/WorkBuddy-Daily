@@ -678,9 +678,14 @@ def t_theme(s, uid, nick, log):
     st, cur, tgt = prog(s, "Hp_Appearance")
     if st in ("completed", "claimed"):
         return
-    r = s.post(BASE + "/portal/user-asset/appearance/set", json={"kind": "theme", "resource_key": THEME_KEY},
-               timeout=20, verify=False)
-    if r.json().get("code") == 0:
+    try:
+        r = s.post(BASE + "/portal/user-asset/appearance/set", json={"kind": "theme", "resource_key": THEME_KEY},
+                   timeout=20, verify=False)
+        ok = r.json().get("code") == 0
+    except Exception as exc:
+        log("   和平精英主题: 接口异常(%s)，跳过" % str(exc)[:60])
+        return
+    if ok:
         time.sleep(2)
         report(s, uid, nick, [{"eventCode": "appearance_skin_apply", "action": "apply",
                                "source": "settings_close", "id": THEME_KEY, "vipLevel": "free",
