@@ -78,6 +78,19 @@
 import sys, os, json, time, uuid, base64, glob, glob as _glob, shutil, subprocess, threading, queue
 import requests
 
+# 容错：接口偶发返回非 JSON（网关错误页/空响应）时不让整脚本崩溃，按空 dict 处理
+_orig_resp_json = requests.Response.json
+
+
+def _lenient_json(self, *a, **k):
+    try:
+        return _orig_resp_json(self, *a, **k)
+    except Exception:
+        return {}
+
+
+requests.Response.json = _lenient_json
+
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 except Exception:
@@ -1553,7 +1566,15 @@ def main():
     else:
         # 云端任务并发，桌面任务串行
         for i, acc in enumerate(ACCOUNTS):
-            msgs_part, sm = run_account(i + 1, acc, do_desktop)
+            try:
+                msgs_part, sm = run_account(i + 1, acc, do_desktop)
+            except Exception as exc:
+                import traceback
+                traceback.print_exc()
+                msgs_part = ["[账号%d] 运行异常已跳过: %s" % (i + 1, str(exc)[:200])]
+                sm = {"idx": i + 1, "note": acc.get("note", ""), "credits": "", "usage": "", "growth": "",
+                      "done": 0, "total": 0, "rest": ["运行异常: %s" % str(exc)[:80]], "level": "?", "energy": "?"}
+                print(msgs_part[0])
             all_msgs.extend(msgs_part)
             summaries.append(sm)
             time.sleep(2)
