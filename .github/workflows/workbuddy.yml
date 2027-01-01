@@ -77,6 +77,15 @@ jobs:
             echo "  否则会一直 401。日志见上方 Run WorkBuddy 步骤。"
           } >> "$GITHUB_STEP_SUMMARY"
 
+      # 公开仓库不能把令牌提交进 git（会泄露 RT），改为把续期后的令牌写回 Secret
+      - name: Sync refreshed tokens to Secret (public repo)
+        if: always() && github.event.repository.private == false
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.SECRETS_SYNC_TOKEN }}
+          WORKBUDDY_REFRESH_TOKEN: ${{ secrets.WORKBUDDY_REFRESH_TOKEN }}
+        run: python3 sync_tokens.py
+
       # ⚠️ 仅在【私有仓库】中持久化令牌状态；公开仓库会跳过，避免 RT 泄露
       - name: Persist token state (private repo only)
         if: always() && github.event.repository.private == true
